@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - 'www/js/config/sites-rules.json'
+      - '**.md'
+      - 'test_*'
+      - 'scripts/**'
     tags:
       - 'v*'
   workflow_dispatch:

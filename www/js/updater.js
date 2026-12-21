@@ -85,12 +85,9 @@
             const sortedReleases = releases
                 .filter(r => r.assets && r.assets.some(a => a.name && a.name.endsWith('.apk')))
                 .sort((a, b) => {
-                    const aParts = (a.tag_name || '').replace(/^v/, '').split(/[.-]/).map(Number);
-                    const bParts = (b.tag_name || '').replace(/^v/, '').split(/[.-]/).map(Number);
-                    for (let i = 0; i < Math.max(aParts.length, bParts.length); i++) {
-                        const av = aParts[i] || 0, bv = bParts[i] || 0;
-                        if (av !== bv) return bv - av; // descending (newest first)
-                    }
+                    const ta = a.tag_name || '', tb = b.tag_name || '';
+                    if (isVersionNewer(ta, tb)) return 1;
+                    if (isVersionNewer(tb, ta)) return -1;
                     return 0;
                 });
             const latestRelease = sortedReleases[0];

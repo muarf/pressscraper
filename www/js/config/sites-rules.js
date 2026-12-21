@@ -1155,13 +1155,24 @@
             }
             const data = await res.json();
             if (data && data.sites && typeof data.sites === 'object') {
-                if (data.version && data.version >= DEFAULT_RULES.version) {
+                let currentVersion = DEFAULT_RULES.version || 0;
+                try {
+                    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY_REMOTE) || 'null');
+                    if (stored && stored.version && stored.version > currentVersion) {
+                        currentVersion = stored.version;
+                    }
+                } catch(_) {}
+
+                const remoteVersion = data.version || 0;
+                if (remoteVersion > currentVersion) {
                     localStorage.setItem(STORAGE_KEY_REMOTE, JSON.stringify(data));
-                    console.log('[SitesRules] Règles distantes mises à jour :', Object.keys(data.sites).length, 'sites (v' + data.version + ').');
+                    console.log('[SitesRules] Règles distantes mises à jour :', Object.keys(data.sites).length, 'sites (v' + remoteVersion + ').');
                     return true;
-                } else {
-                    console.log('[SitesRules] Règles distantes (v' + (data.version || 0) + ') inférieures aux règles embarquées (v' + DEFAULT_RULES.version + '), conservation des règles embarquées.');
+                } else if (remoteVersion < (DEFAULT_RULES.version || 0)) {
+                    console.log('[SitesRules] Règles distantes (v' + remoteVersion + ') inférieures aux règles embarquées (v' + DEFAULT_RULES.version + '), conservation des règles embarquées.');
                     try { localStorage.removeItem(STORAGE_KEY_REMOTE); } catch(_) {}
+                } else {
+                    console.log('[SitesRules] Règles déjà à jour (v' + currentVersion + ').');
                 }
             }
         } catch (e) {

@@ -601,6 +601,21 @@
     </div>
 </div>
 
+<!-- Update Modal -->
+<div id="updateModal" style="display:none;position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,0.6);align-items:center;justify-content:center;padding:20px;">
+    <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:16px;padding:22px;max-width:340px;width:100%;box-shadow:0 12px 32px rgba(0,0,0,0.35);">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+            <i class="fas fa-download" style="color:var(--accent);font-size:1.2rem;"></i>
+            <h3 id="updateModalTitle" style="margin:0;color:var(--text-primary);font-size:1.05rem;">Mise à jour disponible</h3>
+        </div>
+        <p id="updateModalBody" style="margin:0 0 18px;color:var(--text-secondary);font-size:0.9rem;line-height:1.45;"></p>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+            <button type="button" onclick="closeUpdateModal()" style="padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text-primary);font-size:0.9rem;cursor:pointer;">Plus tard</button>
+            <button type="button" onclick="applyUpdate()" style="padding:10px 16px;border-radius:10px;border:none;background:var(--accent);color:#fff;font-weight:600;font-size:0.9rem;cursor:pointer;">Mettre à jour</button>
+        </div>
+    </div>
+</div>
+
 <!-- Scripts : ordre de chargement important -->
 <script>
     window.PRINT_CSS = `@page { margin: 15mm 20mm; size: A4; }

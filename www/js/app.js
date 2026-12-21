@@ -253,11 +253,24 @@
         // 3. Afficher la version
         window.showAppVersion();
 
-        // 4. Vérifier les mises à jour bêta
+        // 4. Vérifier les mises à jour APK (modale au démarrage) et règles des sites (toast)
         if (typeof window.Updater !== 'undefined' && typeof window.Capacitor !== 'undefined') {
-            window.Updater.checkForBetaUpdates(false).then(() => {
+            window.Updater.checkForBetaUpdates(true).then(() => {
                 if (window.Updater.state.available) {
                     showUpdatePrompt();
+                }
+            });
+        }
+        if (window.SitesRules && typeof window.SitesRules.syncFromRemote === 'function') {
+            window.SitesRules.syncFromRemote().then((updated) => {
+                if (updated) {
+                    let ver = '';
+                    try {
+                        const stored = JSON.parse(localStorage.getItem('ps_remote_sites_rules') || 'null');
+                        if (stored && stored.version) ver = ' (v' + stored.version + ')';
+                    } catch(_) {}
+                    toast('Règles des sites mises à jour' + ver, 'success');
+                    if (typeof updateSitesRulesUI === 'function') updateSitesRulesUI();
                 }
             });
         }
@@ -1822,10 +1835,24 @@
     }
 
     // ===== AUTO-UPDATE =====
+    window.closeUpdateModal = function() {
+        const modal = document.getElementById('updateModal');
+        if (modal) modal.style.display = 'none';
+    };
+
     window.showUpdatePrompt = function() {
         const latest = window.Updater.state.latestVersion;
         const isBeta = latest.includes('-beta');
-        const label = isBeta ? 'Mise à jour bêta' : 'Mise à jour';
+        const label = isBeta ? 'Mise à jour bêta disponible' : 'Mise à jour disponible';
+        const modal = document.getElementById('updateModal');
+        if (modal) {
+            const titleEl = document.getElementById('updateModalTitle');
+            const bodyEl = document.getElementById('updateModalBody');
+            if (titleEl) titleEl.textContent = label;
+            if (bodyEl) bodyEl.textContent = `La version ${latest} est disponible sur GitHub. Voulez-vous la télécharger et l'installer maintenant ?`;
+            modal.style.display = 'flex';
+            return;
+        }
         const toastEl = document.getElementById('toast');
         document.getElementById('toastText').innerHTML = `${label} : ${latest} <span style="text-decoration:underline;cursor:pointer;font-weight:700;" onclick="applyUpdate()">Télécharger</span>`;
         toastEl.className = 'toast show';
@@ -1833,6 +1860,7 @@
     };
 
     window.applyUpdate = async function() {
+        closeUpdateModal();
         const toastEl = document.getElementById('toast');
         toastEl.classList.remove('show');
         toast('Téléchargement de la mise à jour...', '');
@@ -1873,7 +1901,7 @@
             }
         } catch(e) { /* ignore */ }
         if (!el.textContent || el.textContent === '1.1.0') {
-            el.textContent = '1.1.14';
+            el.textContent = '1.1.15';
         }
     };
 
