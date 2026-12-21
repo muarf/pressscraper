@@ -386,21 +386,18 @@
         const isBpcRequested = providerOrder.includes('bpc') && providerEnabled['bpc'] !== false;
         let bpcSkipped = false;
         if (isBpcRequested) {
-            const hasBpcRules = !!localStorage.getItem('bpc_sites_js');
-            const hasBpcService = !!global.BpcService;
-            if (!hasBpcRules || !hasBpcService) {
-                const download = confirm("Le plugin de lecture (BPC) n'est pas installé ou mis à jour.\n\nSouhaitez-vous le télécharger maintenant ?\n\n(Cliquez sur Annuler pour continuer temporairement sans BPC)");
+            let hasBpcRules = !!localStorage.getItem('bpc_sites_js');
+            if (!hasBpcRules) {
+                const download = confirm("Le plugin de lecture (BPC) n'est pas encore installé.\n\nSouhaitez-vous le télécharger maintenant ?\n\n(Cliquez sur Annuler pour continuer sans ce plugin)");
                 if (download) {
-                    onProgress('Plugin', 'Téléchargement du plugin BPC...', 5);
+                    onProgress('Plugin', 'Téléchargement du plugin de lecture...', 5);
                     try {
                         if (typeof window.updateBpcRules === 'function') {
                             await window.updateBpcRules();
-                        } else {
-                            throw new Error("Fonction de téléchargement non disponible.");
+                            hasBpcRules = !!localStorage.getItem('bpc_sites_js');
                         }
                     } catch (err) {
                         console.error('[ORCH] Error downloading BPC rules:', err);
-                        alert("Échec du téléchargement du plugin : " + err.message + "\nLe plugin BPC sera ignoré pour cette tentative.");
                         bpcSkipped = true;
                     }
                 } else {

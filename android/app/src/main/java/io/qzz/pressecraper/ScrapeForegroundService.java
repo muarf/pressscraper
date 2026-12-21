@@ -457,6 +457,15 @@ public class ScrapeForegroundService extends Service {
 
                                 PrintDocumentAdapter adapter = printWv.createPrintDocumentAdapter(filename);
                                 File pdfFile = new File(getCacheDir(), filename);
+                                try {
+                                    String htmlFilename = filename.endsWith(".pdf") ? filename.substring(0, filename.length() - 4) + ".html" : filename + ".html";
+                                    File htmlFile = new File(getCacheDir(), htmlFilename);
+                                    java.io.FileOutputStream fos = new java.io.FileOutputStream(htmlFile);
+                                    fos.write(styledHtml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                    fos.close();
+                                } catch (Exception eHtml) {
+                                    Log.w("ScrapeService", "printHtmlToPdf: failed to save HTML cache file", eHtml);
+                                }
 
                                 android.print.PDFPrintHelper.print(adapter, attrs, pdfFile,
                                     new android.print.PDFPrintHelper.PDFPrintCallback() {

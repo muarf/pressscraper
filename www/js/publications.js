@@ -1,35 +1,31 @@
+/**
+ * publications.js — Résolution des mots-clés Europresse
+ * ======================================================
+ * Fournit les mots-clés de publication pour la recherche d'articles sur Europresse.
+ * Les règles et mots-clés sont désormais centralisés dans sites-rules.js / sites-rules.json
+ * via la propriété `europresseKeywords`.
+ */
 (function(global) {
     'use strict';
-
-    const DOMAIN_MAPPINGS = {
-        'lemonde.fr': ['monde'],
-        'lefigaro.fr': ['figaro'],
-        'liberation.fr': ['liberation', 'libération'],
-        'la-croix.com': ['croix'],
-        'lepoint.fr': ['point'],
-        'leparisien.fr': ['parisien'],
-        'lesoir.be': ['soir'],
-        'marianne.net': ['marianne'],
-        'courrierinternational.com': ['courrier'],
-        'letemps.ch': ['temps'],
-        'lexpress.fr': ['express', "l'express"]
-    };
 
     function getKeywordsForUrl(url) {
         if (!url || !url.startsWith('http')) return null;
         try {
             const hostname = new URL(url).hostname.toLowerCase();
-            for (const domain in DOMAIN_MAPPINGS) {
-                if (hostname === domain || hostname.endsWith('.' + domain)) {
-                    return DOMAIN_MAPPINGS[domain];
+            const SitesRules = global.SitesRules || (typeof window !== 'undefined' ? window.SitesRules : null);
+            if (SitesRules && typeof SitesRules.getRuleForDomain === 'function') {
+                const rule = SitesRules.getRuleForDomain(hostname);
+                if (rule && rule.europresseKeywords && Array.isArray(rule.europresseKeywords) && rule.europresseKeywords.length > 0) {
+                    return rule.europresseKeywords;
                 }
             }
-        } catch (e) {}
+        } catch (e) {
+            console.warn('[PublicationMapping] getKeywordsForUrl error:', e);
+        }
         return null;
     }
 
     global.PublicationMapping = {
-        mappings: DOMAIN_MAPPINGS,
         getKeywordsForUrl
     };
-})(window);
+})(typeof window !== 'undefined' ? window : global);

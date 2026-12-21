@@ -747,6 +747,15 @@ public class BnfLoginPlugin extends Plugin {
                         PrintDocumentAdapter printAdapter = printWebView.createPrintDocumentAdapter(filename);
 
                         File pdfFile = new File(getContext().getCacheDir(), filename);
+                        try {
+                            String htmlFilename = filename.endsWith(".pdf") ? filename.substring(0, filename.length() - 4) + ".html" : filename + ".html";
+                            File htmlFile = new File(getContext().getCacheDir(), htmlFilename);
+                            java.io.FileOutputStream fos = new java.io.FileOutputStream(htmlFile);
+                            fos.write(styledHtml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            fos.close();
+                        } catch (Exception eHtml) {
+                            Log.w(TAG, "printHtmlToPdf: failed to save HTML cache file", eHtml);
+                        }
 
                         android.print.PDFPrintHelper.print(printAdapter, attributes, pdfFile, new android.print.PDFPrintHelper.PDFPrintCallback() {
                             @Override
@@ -1237,7 +1246,7 @@ public class BnfLoginPlugin extends Plugin {
                         
                         if (resolved[0]) return;
 
-                        // Check if the page is currently displaying an Akamai / Cloudflare challenge
+                        // Check if the page is currently displaying an Akamai / Cloudflare / DataDome challenge
                         view.evaluateJavascript(
                             "(function() { " +
                             "  var body = document.body ? document.body.innerHTML : '';" +
@@ -1245,6 +1254,9 @@ public class BnfLoginPlugin extends Plugin {
                             "  var isChallenge = !!document.getElementById('sec-if-cpt-container') || " +
                             "                    body.indexOf('sec-if-cpt') !== -1 || " +
                             "                    body.indexOf('sec-cpt') !== -1 || " +
+                            "                    body.indexOf('captcha-delivery') !== -1 || " +
+                            "                    body.indexOf('geo.captcha-delivery.com') !== -1 || " +
+                            "                    !!document.getElementById('cmsg') || " +
                             "                    title.indexOf('just a moment') !== -1;" +
                             "  return JSON.stringify({ isChallenge: isChallenge, html: document.documentElement.outerHTML });" +
                             "})()",
@@ -1258,16 +1270,56 @@ public class BnfLoginPlugin extends Plugin {
                                     boolean isChallenge = obj.optBoolean("isChallenge", false);
                                     String html = obj.optString("html", "");
 
-                                    // If Akamai challenge is running, wait for it to solve and reload (up to 3 times)
-                                    if (isChallenge && challengeAttempts[0] < 3) {
+                                    // If anti-bot challenge is running, wait for it to solve and reload (up to 4 times)
+                                    if (isChallenge && challengeAttempts[0] < 4) {
                                         challengeAttempts[0]++;
                                         Log.d(TAG, "fetchHtmlViaWebView: Security challenge running, waiting for reload... attempt " + challengeAttempts[0]);
+                                        timeoutHandler.postDelayed(() -> {
+                                            if (!resolved[0]) {
+                                                view.evaluateJavascript(
+                                                    "(function() { " +
+                                                    "  var body = document.body ? document.body.innerHTML : '';" +
+                                                    "  var title = document.title ? document.title.toLowerCase() : '';" +
+                                                    "  var isChallenge = !!document.getElementById('sec-if-cpt-container') || " +
+                                                    "                    body.indexOf('sec-if-cpt') !== -1 || " +
+                                                    "                    body.indexOf('sec-cpt') !== -1 || " +
+                                                    "                    body.indexOf('captcha-delivery') !== -1 || " +
+                                                    "                    body.indexOf('geo.captcha-delivery.com') !== -1 || " +
+                                                    "                    !!document.getElementById('cmsg') || " +
+                                                    "                    title.indexOf('just a moment') !== -1;" +
+                                                    "  return JSON.stringify({ isChallenge: isChallenge, html: document.documentElement.outerHTML });" +
+                                                    "})()",
+                                                    v -> {
+                                                        try {
+                                                            String s = (v != null && !v.equals("null")) ? new org.json.JSONTokener(v).nextValue().toString() : "";
+                                                            org.json.JSONObject o = new org.json.JSONObject(s);
+                                                            if (!o.optBoolean("isChallenge", true) && !resolved[0]) {
+                                                                resolved[0] = true;
+                                                                timeoutHandler.removeCallbacks(timeoutRunnable);
+                                                                JSObject res = new JSObject();
+                                                                res.put("status", 200);
+                                                                res.put("data", o.optString("html", ""));
+                                                                call.resolve(res);
+                                                                view.destroy();
+                                                            }
+                                                        } catch (Exception ignored) {}
+                                                    }
+                                                );
+                                            }
+                                        }, 2500);
                                         return;
                                     }
 
                                     if (resolved[0]) return;
                                     timeoutHandler.removeCallbacks(timeoutRunnable);
                                     resolved[0] = true;
+
+                                    try {
+                                        File dbg = new File(getContext().getCacheDir(), "debug_raw.html");
+                                        java.io.FileOutputStream fos = new java.io.FileOutputStream(dbg);
+                                        fos.write(html.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        fos.close();
+                                    } catch (Exception ignored) {}
 
                                     JSObject result = new JSObject();
                                     result.put("status", 200);

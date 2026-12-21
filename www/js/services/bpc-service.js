@@ -21,48 +21,75 @@
         });
     }
 
+    async function evalSites(sitesData) {
+        try {
+            return await evalSitesInWorker(sitesData);
+        } catch(wErr) {
+            console.warn('[BPC] Worker failed, evaluating directly in main thread:', wErr);
+            const chromeStub = { runtime: { getManifest: () => ({ key: 'dummy' }) } };
+            const evalFn = new Function('chrome', 'browser', sitesData + '; return defaultSites;');
+            return evalFn(chromeStub, chromeStub);
+        }
+    }
+
     async function init() {
         try {
-            console.log('[BPC] Initializing rules...');
+            console.log('[BPC] Initializing rules from localStorage...');
             let sitesData = localStorage.getItem('bpc_sites_js');
             if (!sitesData) {
-                console.warn('[BPC] Aucune règle BPC en cache.');
-                return;
+                console.warn('[BPC] Aucune règle BPC en cache. Téléchargement requis par l\'utilisateur.');
+                bpcSites = null;
+                bpcScript = null;
+                bpcScriptFr = null;
+                return false;
             }
-            bpcSites = await evalSitesInWorker(sitesData);
-            console.log('[BPC] Sites loaded. Domains count:', Object.keys(bpcSites).length);
+            bpcSites = await evalSites(sitesData);
+            console.log('[BPC] Sites loaded. Domains count:', Object.keys(bpcSites || {}).length);
             bpcScript = localStorage.getItem('bpc_script_js');
-            if (!bpcScript) { console.warn('[BPC] contentScript.js manquant'); return; }
+            if (!bpcScript) { console.warn('[BPC] contentScript.js manquant'); return false; }
             bpcScriptFr = localStorage.getItem('bpc_script_fr_js');
-            if (!bpcScriptFr) { console.warn('[BPC] contentScript_fr.js manquant'); return; }
+            if (!bpcScriptFr) { console.warn('[BPC] contentScript_fr.js manquant'); return false; }
 
             if (window.SitesRules && typeof window.SitesRules.syncFromRemote === 'function') {
                 window.SitesRules.syncFromRemote().catch(e => console.warn('[BPC] SitesRules sync failed:', e));
             }
+            return true;
         } catch (e) {
             console.error('[BPC] Init failed:', e);
+            return false;
         }
     }
 
     init().catch(e => console.error('[BPC] Auto-init failed:', e));
 
     function findSiteConfig(hostname) {
-        if (!bpcSites) return null;
-        for (const key in bpcSites) {
-            const site = bpcSites[key];
-            if (!site || (!site.domain && !site.group)) continue;
-            if (site.domain && (hostname === site.domain || hostname.endsWith('.' + site.domain))) {
-                return { name: key, ...site };
-            }
-            if (site.group && Array.isArray(site.group)) {
-                for (const domain of site.group) {
-                    if (hostname === domain || hostname.endsWith('.' + domain)) {
-                        return { name: key, ...site, domain };
+        let bpcEntry = null;
+        if (bpcSites) {
+            for (const key in bpcSites) {
+                const site = bpcSites[key];
+                if (!site || (!site.domain && !site.group)) continue;
+                if (site.domain && (hostname === site.domain || hostname.endsWith('.' + site.domain))) {
+                    bpcEntry = { name: key, ...site };
+                    break;
+                }
+                if (site.group && Array.isArray(site.group)) {
+                    for (const domain of site.group) {
+                        if (hostname === domain || hostname.endsWith('.' + domain)) {
+                            bpcEntry = { name: key, ...site, domain };
+                            break;
+                        }
                     }
+                    if (bpcEntry) break;
                 }
             }
         }
-        return null;
+        if (window.SitesRules) {
+            const rule = window.SitesRules.getRuleForDomain(hostname);
+            if (rule) {
+                return { name: rule.name || hostname, domain: hostname, allow_cookies: 1, ...(bpcEntry || {}) };
+            }
+        }
+        return bpcEntry;
     }
 
     const BpcService = {
@@ -73,6 +100,13 @@
          * Re-initialize BPC rules (called after update).
          */
         reinit: init,
+
+        /**
+         * Check if BPC rules are installed.
+         */
+        isInstalled() {
+            return !!(bpcSites && bpcScript);
+        },
 
         /**
          * Check if a URL is supported by BPC rules.
@@ -111,8 +145,183 @@
         } catch (e) {}
         return 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
     }
+    function resolveSrcset(srcset, cleanOrigin) {
+        if (!srcset) return srcset;
+        return srcset.split(',').map(part => {
+            const trimmed = part.trim();
+            if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+                return cleanOrigin + trimmed;
+            } else if (trimmed.startsWith('//')) {
+                return 'https:' + trimmed;
+            }
+            return trimmed;
+        }).join(', ');
+    }
+
+    function resolveAllImages(doc, origin) {
+        if (!doc || !origin) return;
+        try {
+            const cleanOrigin = origin.replace(/\/+$/, '');
+            const imgs = doc.querySelectorAll('img');
+            imgs.forEach(img => {
+                // 1. data-src / data-lazy-src -> src
+                const dataSrc = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original');
+                if (dataSrc && !dataSrc.includes('placeholder')) {
+                    const resolvedDataSrc = dataSrc.startsWith('/') ? (cleanOrigin + dataSrc) : (dataSrc.startsWith('//') ? 'https:' + dataSrc : dataSrc);
+                    img.setAttribute('src', resolvedDataSrc);
+                    img.removeAttribute('data-src');
+                    img.removeAttribute('data-lazy-src');
+                    img.classList.remove('lazyload');
+                }
+
+                // 2. Relative src
+                const src = img.getAttribute('src');
+                if (src && src.startsWith('/') && !src.startsWith('//')) {
+                    img.setAttribute('src', cleanOrigin + src);
+                } else if (src && src.startsWith('//')) {
+                    img.setAttribute('src', 'https:' + src);
+                }
+
+                // 3. srcset
+                const srcset = img.getAttribute('srcset');
+                if (srcset) {
+                    img.setAttribute('srcset', resolveSrcset(srcset, cleanOrigin));
+                }
+            });
+
+            const sources = doc.querySelectorAll('source');
+            sources.forEach(srcEl => {
+                const srcset = srcEl.getAttribute('srcset');
+                if (srcset) {
+                    srcEl.setAttribute('srcset', resolveSrcset(srcset, cleanOrigin));
+                }
+            });
+        } catch (e) {
+            console.warn('[BPC] resolveAllImages error:', e);
+        }
+    }
+
+    function applyUnhideSelector(doc, selector) {
+        if (!doc || !selector) return;
+        try {
+            const elements = doc.querySelectorAll(selector);
+            elements.forEach(el => {
+                el.removeAttribute('hidden');
+                el.style.setProperty('display', 'block', 'important');
+                el.style.setProperty('visibility', 'visible', 'important');
+                el.style.setProperty('filter', 'none', 'important');
+                el.classList.remove('hidden');
+                el.classList.remove('is-hidden');
+                el.classList.remove('is-preview');
+                el.classList.remove('tlg-paywalled');
+                el.classList.remove('restricted');
+            });
+            doc.querySelectorAll('.is-preview, .tlg-paywalled').forEach(p => {
+                p.classList.remove('is-preview');
+                p.classList.remove('tlg-paywalled');
+            });
+        } catch (e) {
+            console.warn('[BPC] applyUnhideSelector error:', e);
+        }
+    }
+
+    function extractArticleFromLdJson(doc, targetArticleEl) {
+        if (!doc) return false;
+        try {
+            const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+            const jsonScript = Array.prototype.find.call(scripts, s => {
+                const text = s.text || s.textContent || '';
+                return text.includes('"articleBody"') || text.includes('"articlebody"');
+            });
+            if (!jsonScript) return false;
+            let json = JSON.parse(jsonScript.text || jsonScript.textContent);
+            if (Array.isArray(json)) json = json.find(j => j.articleBody || j.articlebody);
+            if (json && json['@graph'] && Array.isArray(json['@graph'])) {
+                json = json['@graph'].find(j => j.articleBody || j.articlebody) || json;
+            }
+            const rawText = json?.articleBody || json?.articlebody;
+            if (!rawText || typeof rawText !== 'string' || rawText.length < 300) return false;
+
+            const trimmed = rawText.trim();
+            if (trimmed.endsWith('…') || trimmed.endsWith('...')) {
+                console.log('[BPC] extractArticleFromLdJson: articleBody ends with ellipsis (truncated paywall teaser), skipping.');
+                return false;
+            }
+            const isFree = json?.isAccessibleForFree;
+            if ((isFree === false || isFree === 'False' || isFree === 'false') && rawText.length < 1500) {
+                console.log('[BPC] extractArticleFromLdJson: article marked as not free and text is short, skipping.');
+                return false;
+            }
+
+            let txt = rawText
+                .replace(/&rsquo;/g, "'")
+                .replace(/&lsquo;/g, "'")
+                .replace(/&rdquo;/g, '"')
+                .replace(/&ldquo;/g, '"')
+                .replace(/&ndash;/g, '–')
+                .replace(/&mdash;/g, '—')
+                .replace(/&hellip;/g, '…')
+                .replace(/&nbsp;/g, ' ')
+                .replace(/\s+\?/g, '?');
+
+            txt = txt.replace(/\s+([A-ZÉÈÊËÀÂÎÏÔÛÙÇ\s-]{3,25}\.\s+)/g, '\n\n$1');
+
+            const chunks = txt.split(/\n\n+/);
+            const allParagraphs = [];
+            chunks.forEach(chunk => {
+                if (chunk.length > 500) {
+                    const sentences = chunk.match(/[^.!?]+[.!?]+(\s+|$)/g) || [chunk];
+                    let currentP = '';
+                    sentences.forEach(s => {
+                        currentP += s;
+                        if (currentP.length >= 350) {
+                            allParagraphs.push(currentP.trim());
+                            currentP = '';
+                        }
+                    });
+                    if (currentP.trim()) allParagraphs.push(currentP.trim());
+                } else if (chunk.trim()) {
+                    allParagraphs.push(chunk.trim());
+                }
+            });
+
+            const formattedHtml = allParagraphs.map(p => `<p style="margin-bottom: 1em; line-height: 1.6;">${p}</p>`).join('');
+
+            const mainArticle = targetArticleEl || doc.querySelector('article') || doc.body;
+            let bodyContainer = mainArticle.querySelector('section.article-body') || mainArticle.querySelector('.js-poool-wrapper') || mainArticle.querySelector('.paywall') || mainArticle.querySelector('#js-article-content');
+            if (bodyContainer) {
+                bodyContainer.innerHTML = formattedHtml;
+                bodyContainer.setAttribute('id', 'js-article-content');
+                bodyContainer.setAttribute('class', 'article-body');
+            } else {
+                const div = doc.createElement('div');
+                div.id = 'js-article-content';
+                div.className = 'article-body';
+                div.innerHTML = formattedHtml;
+                mainArticle.appendChild(div);
+            }
+            console.log('[BPC] extractArticleFromLdJson: successfully injected', allParagraphs.length, 'paragraphs');
+            return true;
+        } catch (e) {
+            console.warn('[BPC] extractArticleFromLdJson error:', e);
+            return false;
+        }
+    }
 
     async function runBpcDirectScraping(articleUrl, siteConfig, authHeaders, onProgress) {
+        const initialDomain = new URL(articleUrl).hostname.replace(/^www\./, '');
+        let siteRule = window.SitesRules ? window.SitesRules.getRuleForDomain(initialDomain) : null;
+        if (siteRule?.canonicalDomain) {
+            try {
+                const u = new URL(articleUrl);
+                const targetHost = siteRule.canonicalDomain.replace(/^www\./, '');
+                if (!u.hostname.endsWith(targetHost)) {
+                    u.hostname = siteRule.canonicalDomain;
+                    articleUrl = u.toString();
+                    console.log('[BPC] Canonicalized URL to:', articleUrl);
+                }
+            } catch (_) {}
+        }
         const BnfLogin = window.Capacitor.Plugins.BnfLogin;
         const defaultUA = authHeaders?.['User-Agent'] || await getUA();
 
@@ -131,8 +340,15 @@
             try {
                 console.log('[BPC] Attempting direct HTTP fetch...');
                 pageRes = await BnfLogin.httpRequest({ url: articleUrl, method: 'GET', headers });
-                if (!pageRes || (pageRes.status !== 200 && pageRes.status !== 304)) {
-                    console.log('[BPC] Direct fetch failed or returned non-200 status:', pageRes?.status);
+                const rawData = pageRes?.data || '';
+                const isChallengePage = rawData.includes('challenges.cloudflare.com') ||
+                                       rawData.includes('Just a moment...') ||
+                                       rawData.includes('client-challenge') ||
+                                       rawData.includes('geo.captcha-delivery.com') ||
+                                       rawData.includes('dd-client-challenge');
+
+                if (!pageRes || (pageRes.status !== 200 && pageRes.status !== 304) || isChallengePage) {
+                    console.log('[BPC] Direct fetch non-200 or anti-bot challenge detected (status:', pageRes?.status, ', challenge:', isChallengePage, ')');
                     useFallback = true;
                 }
             } catch (err) {
@@ -529,7 +745,9 @@
                             pageTitleLower.includes('challenge') ||
                             pageTitleLower.includes('datadome') ||
                             pageTitleLower.includes('cloudflare') ||
+                            pageTitleLower.includes('just a moment') ||
                             bodyHtml.includes('dd-client-challenge') ||
+                            bodyHtml.includes('challenges.cloudflare.com') ||
                             bodyHtml.includes('sec-cpt');
         if (isChallenge) {
             iframe.remove();
@@ -542,7 +760,7 @@
         const checkInterval = 100;
         const maxWaitTime = 8000;
 
-        const siteRule = window.SitesRules ? window.SitesRules.getRuleForDomain(articleDomain) : null;
+        siteRule = siteRule || (window.SitesRules ? window.SitesRules.getRuleForDomain(articleDomain) : null);
         const contentSelector = siteRule?.contentSelector || '';
         const paywallSelector = siteRule?.paywallSelector || 'div[id*="paywall"], section[class*="paywall"], div[class*="paywall"], #poool-widget, meta[name="premium"][content="true"], div.post-subscribe, div.post__content--faded';
 
@@ -561,6 +779,14 @@
         await new Promise((resolve) => {
             const timer = setInterval(() => {
                 const elapsed = Date.now() - startTime;
+
+                if (siteRule?.unhideSelector) {
+                    applyUnhideSelector(iframeDocument, siteRule.unhideSelector);
+                }
+                if (siteRule?.extractLdJson) {
+                    extractArticleFromLdJson(iframeDocument);
+                }
+
                 let contentEl = queryFirstSelector(iframeDocument, contentSelector);
                 if (!contentEl) contentEl = iframeDocument.querySelector('article') || iframeDocument.querySelector('[itemprop="articleBody"]') || iframeDocument.querySelector('.article-body') || iframeDocument.querySelector('.article');
                 const textLength = contentEl ? contentEl.textContent.trim().length : 0;
@@ -581,6 +807,13 @@
         });
 
         onProgress('Plugin', 'Extraction du texte...', 80);
+
+        if (siteRule?.unhideSelector) {
+            applyUnhideSelector(iframeDocument, siteRule.unhideSelector);
+        }
+        if (siteRule?.extractLdJson) {
+            extractArticleFromLdJson(iframeDocument);
+        }
 
         let contentEl = queryFirstSelector(iframeDocument, contentSelector);
         if (!contentEl) contentEl = iframeDocument.querySelector('article') || iframeDocument.querySelector('[itemprop="articleBody"]') || iframeDocument.querySelector('.article-body') || iframeDocument.querySelector('.article') || iframeDocument.body;
@@ -603,12 +836,72 @@
             throw new Error('Paywall actif ou contenu insuffisant non débloqué');
         }
 
-        // Nettoyage des éléments parasites configurés pour ce média (partage, fils d'ariane, bandeaux)
-        if (siteRule?.removeSelector && contentEl) {
+        // Nettoyage après validation réussie pour éviter de masquer des éléments paywalls lors du check
+        if (siteRule?.removeSelector) {
             try {
-                contentEl.querySelectorAll(siteRule.removeSelector).forEach(el => el.remove());
+                iframeDocument.querySelectorAll(siteRule.removeSelector).forEach(el => el.remove());
             } catch (cleanErr) {
                 console.warn('[BPC] Failed to apply removeSelector:', cleanErr);
+            }
+        }
+
+        // Résolution systématique de toutes les images (relatives et lazyload)
+        resolveAllImages(contentEl || iframeDocument, articleOrigin);
+
+        // Nettoyage systématique des éléments parasites (publicités, réseaux sociaux, liens Google, icônes)
+        if (contentEl) {
+            const universalClutterSelectors = [
+                '.share-bar', '.social-bar', '[class*="share-bar"]', '[class*="social-bar"]',
+                '[class*="SocialGroup"]', '[class*="SharingGroup"]', '[class*="share-container"]',
+                '.r-container-share', '.r-btn--share', '.r-menu--share', '.r-btn--google',
+                'a[href*="facebook.com/sharer"]', 'a[href*="twitter.com/intent"]', 'a[href*="linkedin.com/share"]',
+                'a[href*="whatsapp://send"]', 'a[href*="api.whatsapp.com"]', 'a[href*="bsky.app/intent"]',
+                'a[href*="news.google.com"]', '[class*="googlenews"]', '[class*="google-news"]', '[class*="google-favorite"]',
+                'img[src*="google-news"]', 'img[src*="googlenews"]', 'svg[class*="googlenews"]',
+                'header.Page-header', '.Header-navigation', '.Header-navigationSuperHeader', '.Header-search',
+                '.p_menuburger', '.app_menu_article', '.NavigationItem', '.NavigationSuperHeader',
+                'r-pub', 'r-sticky', '.r-pub--sticky', '.r-pub--inread', '[class*="r-pub"]', 'i-pub', 'template',
+                'div.wrapperAd', 'div.ResponsiveAd', 'div[id^="div-gpt-ad-"]', 'div[class^="ad-slot-"]',
+                'div[id^="pub_"]', 'aside.ad', 'div.ad-container', 'div.ad-wrapper',
+                'div[class*="outbrain"]', 'div[class*="taboola"]', '.pane-inread-digiteka', 'aside',
+                // Fil d'ariane et icônes orphelines
+                '.Breadcrumbs', '[class*="Breadcrumbs"]', 'svg.Breadcrumbs-delimeter',
+                '.Article-social', '.PagePopup_share', '.AuteurTeaser-socials', '.AuteurTeaser-socialLink',
+                // Blocs "Sur le même thème", "À lire aussi", recommandations
+                '.Readmore', '.read-more', '[class*="readmore"]', '[class*="read-more"]',
+                'bsp-listcarousel', 'bsp-piano-container', '.OneColumnContainer', '.GridPanel',
+                '.TagsList', '.Article-tags', '.logora_synthese', '[class*="meme-theme"]', '[class*="sur-le-meme"]',
+                '[class*="lire-aussi"]', '[class*="a-lire"]', '[class*="recommand"]'
+            ];
+            universalClutterSelectors.forEach(sel => {
+                try {
+                    contentEl.querySelectorAll(sel).forEach(el => el.remove());
+                } catch(_) {}
+            });
+
+            // Suppression systématique basée sur le texte des en-têtes parasites ("Sur le même thème", "À lire aussi", etc.)
+            try {
+                const headingCandidates = contentEl.querySelectorAll('.Block-title, .title, h2, h3, h4, h5, .Readmore-title, strong, span');
+                headingCandidates.forEach(heading => {
+                    const text = (heading.textContent || '').trim().toLowerCase();
+                    if (
+                        (text.startsWith('sur le m') && text.includes('th')) ||
+                        text.startsWith('a lire aussi') ||
+                        text.startsWith('à lire aussi') ||
+                        text.startsWith('articles similaires') ||
+                        (text.startsWith('dans la m') && text.includes('rubrique')) ||
+                        text.startsWith('recommand')
+                    ) {
+                        const container = heading.closest('bsp-listcarousel, bsp-piano-container, .OneColumnContainer, .Block, .Readmore, aside, section, div');
+                        if (container && container !== contentEl && !container.contains(contentEl)) {
+                            container.remove();
+                        } else {
+                            heading.remove();
+                        }
+                    }
+                });
+            } catch(cleanErr) {
+                console.warn('[BPC] Clutter text clean error:', cleanErr);
             }
         }
 

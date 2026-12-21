@@ -1383,7 +1383,8 @@
         const dot = document.getElementById('bpcRulesDot');
         const text = document.getElementById('bpcRulesText');
         if (!dot || !text) return;
-        if (state.bpcRulesUpdated) {
+        const hasRules = !!localStorage.getItem('bpc_sites_js');
+        if (state.bpcRulesUpdated || hasRules) {
             dot.className = 'dot ok';
             let dateStr = '';
             if (state.bpcLastUpdated) {
@@ -1391,7 +1392,7 @@
                     dateStr = ' (' + new Date(state.bpcLastUpdated).toLocaleDateString() + ')';
                 } catch(e) { console.warn('[APP] BPC date parse error:', e); }
             }
-            text.textContent = 'Règles distantes actives' + dateStr;
+            text.textContent = 'Plugin actif' + dateStr;
         } else {
             dot.className = 'dot none';
             text.textContent = 'Non installé';
@@ -1406,10 +1407,13 @@
 
     window.updateBpcRules = async function() {
         const btn = document.getElementById('updateBpcBtn');
-        if (!btn) return;
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Mise à jour...';
-                            toast('Mise à jour du plugin...', '');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Téléchargement...';
+        }
+        if (typeof toast === 'function') {
+            toast('Téléchargement du plugin de lecture...', '');
+        }
 
         try {
             const BnfLogin = window.Capacitor?.Plugins?.BnfLogin;
@@ -1425,7 +1429,7 @@
                 localStorage.setItem('bpc_script_js', res.script_js);
                 localStorage.setItem('bpc_script_fr_js', res.script_fr_js);
             } else {
-                throw new Error("La mise à jour du plugin nécessite l'application mobile.");
+                throw new Error("L'installation du plugin nécessite l'application mobile.");
             }
 
             state.bpcRulesUpdated = true;
@@ -1433,18 +1437,28 @@
             save();
 
             // Re-initialisation du scraper
-            if (window.Scraper && typeof window.Scraper.initBpc === 'function') {
+            if (window.BpcService && typeof window.BpcService.reinit === 'function') {
+                await window.BpcService.reinit();
+            } else if (window.Scraper && typeof window.Scraper.initBpc === 'function') {
                 await window.Scraper.initBpc();
             }
 
             updateBpcStatusUI();
-            toast('Plugin mis à jour !', 'success');
+            if (typeof toast === 'function') {
+                toast('Plugin installé avec succès !', 'success');
+            }
+            return true;
         } catch(e) {
             console.error('[BPC] Update failed:', e);
-            toast('Mise à jour échouée: ' + e.message, 'error');
+            if (typeof toast === 'function') {
+                toast('Échec: ' + e.message, 'error');
+            }
+            throw e;
         } finally {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="fas fa-sync"></i> Mettre à jour les règles';
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-sync"></i> Mettre à jour le plugin';
+            }
         }
     };
 

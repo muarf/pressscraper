@@ -162,7 +162,7 @@
                 `&CriteriaKeys[1].Operator=%26&CriteriaKeys[1].Key=LEAD&CriteriaKeys[1].Text=` +
                 `&CriteriaKeys[2].Operator=%26&CriteriaKeys[2].Key=AUT_BY&CriteriaKeys[2].Text=` +
                 `&sources=2&CriteriaSet=-1&sourcesFilter=` +
-                `&PostedFilters.FiltersIDs=8001` +
+                `&PostedFilters.FiltersIDs=8001&PostedFilters.FiltersIDs=8000&PostedFilters.FiltersIDs=403&PostedFilters.FiltersIDs=5355&PostedFilters.FiltersIDs=8002` +
                 `&DateFilter.DateRange=${dateFilter}&DateFilter.DateStart=1970-01-01&DateFilter.DateStop=2050-01-01` +
                 `&SourcesForm=2` +
                 `&CriteriaExp[0].CriteriaName=Anglais&CriteriaExp[0].CriteriaId=2&CriteriaExp[0].OperatorId=2` +
