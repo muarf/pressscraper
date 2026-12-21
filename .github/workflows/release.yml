@@ -18,17 +18,55 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Get Version Name
+      - name: Get & Bump Version
         id: get_version
         run: |
-          VERSION=$(grep "versionName" android/app/build.gradle | sed 's/.*versionName "\(.*\)"/\1/')
-          echo "version=v$VERSION" >> $GITHUB_OUTPUT
-          if [[ "$VERSION" == *"-beta"* ]] || [[ "${{ github.ref_name }}" == *"-beta"* ]]; then
+          GRADLE_VERSION=$(grep "versionName" android/app/build.gradle | sed 's/.*versionName "\(.*\)"/\1/')
+          GRADLE_CODE=$(grep "versionCode" android/app/build.gradle | sed 's/.*versionCode \([0-9]*\).*/\1/')
+          if [[ "$GRADLE_VERSION" == *"-beta"* ]] || [[ "${{ github.ref_name }}" == *"-beta"* ]]; then
             echo "is_beta=true" >> $GITHUB_OUTPUT
-          else
-            echo "is_beta=false" >> $GITHUB_OUTPUT
+            echo "version=v$GRADLE_VERSION" >> $GITHUB_OUTPUT
+            echo "version_name=$GRADLE_VERSION" >> $GITHUB_OUTPUT
+            echo "version_code=$GRADLE_CODE" >> $GITHUB_OUTPUT
+            exit 0
           fi
+          echo "is_beta=false" >> $GITHUB_OUTPUT
+
+          git fetch --tags --force
+          FINAL_VERSION="$GRADLE_VERSION"
+          FINAL_CODE="$GRADLE_CODE"
+
+          if git rev-parse "refs/tags/v$GRADLE_VERSION" >/dev/null 2>&1; then
+            echo "Tag v$GRADLE_VERSION already exists, auto-bumping patch version..."
+            IFS='.' read -r G_MAJ G_MIN G_PAT <<< "$GRADLE_VERSION"
+            LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            if [ -n "$LATEST_TAG" ]; then
+              LATEST_VER="${LATEST_TAG#v}"
+              IFS='.' read -r L_MAJ L_MIN L_PAT <<< "$LATEST_VER"
+              NEW_PAT=$((L_PAT + 1))
+              FINAL_VERSION="${L_MAJ}.${L_MIN}.${NEW_PAT}"
+              if [ "$L_MAJ" = "$G_MAJ" ] && [ "$L_MIN" = "$G_MIN" ] && [ "$NEW_PAT" -gt "$G_PAT" ]; then
+                FINAL_CODE=$((GRADLE_CODE + (NEW_PAT - G_PAT)))
+              else
+                FINAL_CODE=$((GRADLE_CODE + 1))
+              fi
+              while git rev-parse "refs/tags/v$FINAL_VERSION" >/dev/null 2>&1; do
+                NEW_PAT=$((NEW_PAT + 1))
+                FINAL_VERSION="${L_MAJ}.${L_MIN}.${NEW_PAT}"
+                FINAL_CODE=$((FINAL_CODE + 1))
+              done
+              sed -i "s/versionName \"[^\"]*\"/versionName \"$FINAL_VERSION\"/" android/app/build.gradle
+              sed -i "s/versionCode [0-9][0-9]*/versionCode $FINAL_CODE/" android/app/build.gradle
+            fi
+          fi
+
+          echo "Using versionName=$FINAL_VERSION (versionCode=$FINAL_CODE)"
+          echo "version=v$FINAL_VERSION" >> $GITHUB_OUTPUT
+          echo "version_name=$FINAL_VERSION" >> $GITHUB_OUTPUT
+          echo "version_code=$FINAL_CODE" >> $GITHUB_OUTPUT
 
       - name: Setup Node.js
         if: steps.get_version.outputs.is_beta == 'false'
