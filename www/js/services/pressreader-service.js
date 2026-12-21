@@ -67,6 +67,9 @@
         id: 'pressreader',
         name: 'PressReader',
 
+        extractArticleIdFromUrl,
+        articleToHtml,
+
         /**
          * Get a bearer token using the library referer.
          * The referer is provided by the connector.

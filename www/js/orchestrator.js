@@ -536,14 +536,14 @@
                     onProgress('PressReader', 'Authentification...', 10);
                     let articleId = null;
                     if (isUrl) {
-                        articleId = PressReader.extractArticleIdFromUrl(titleOrUrl);
+                        articleId = service.extractArticleIdFromUrl(titleOrUrl);
                     }
 
                     if (articleId) {
                         onProgress('PressReader', 'Téléchargement...', 40);
                         const referer = state.pressReaderReferer || 'https://mabm.toulouse-metropole.fr/default/presse.aspx?_lg=fr-FR';
                         const article = await service.fetchArticle(articleId, referer, UA);
-                        const finalHtml = PressReader.articleToHtml(article);
+                        const finalHtml = service.articleToHtml(article);
                         onProgress('PressReader', 'Succès !', 95);
                         return {
                             html: finalHtml,
@@ -611,7 +611,7 @@
 
                         onProgress('PressReader', `Meilleur match (${maxSim}%)`, 70);
                         const article = await service.fetchArticle(bestMatch.id, referer, UA);
-                        const finalHtml = PressReader.articleToHtml(article);
+                        const finalHtml = service.articleToHtml(article);
                         onProgress('PressReader', 'Succès !', 95);
                         return {
                             html: finalHtml,
